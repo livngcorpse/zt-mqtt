@@ -64,8 +64,9 @@ def scan(ports):
     jobs = [(n, d["ip"], p) for n, d in inv["devices"].items() if n != NAME for p in ports]
     with ThreadPoolExecutor(32) as ex:
         results = list(ex.map(lambda j: (j, tcp_try(j[1], j[2])), jobs))
-    reach = [{"device": j[0], "port": j[2], "result": r} for j, r in results if r in ("open", "refused")]
-    return {"from": NAME, "checked": len(jobs), "path_open": len(reach), "reachable": reach}
+    checks = [{"device": j[0], "ip": j[1], "port": j[2], "result": r} for j, r in results]
+    reach = [r for r in checks if r["result"] in ("open", "refused")]
+    return {"from": NAME, "checked": len(jobs), "path_open": len(reach), "reachable": reach, "results": checks}
 
 
 def main():

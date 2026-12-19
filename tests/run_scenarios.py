@@ -2,11 +2,10 @@
 """End-to-end demo scenarios + measurements. Run on the host AFTER `docker compose up -d`:
     python tests/run_scenarios.py            (writes results/report.md and results/*.json)
 Needs only Python 3 + docker CLI on the host."""
-import json, sqlite3, subprocess, time, uuid
+import json, subprocess, time, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DB = ROOT / "data" / "zt.db"
 DEVICES = ["sensor_A", "camera_1", "actuator_A", "monitor"]
 rows, raw = [], {}
 
@@ -26,9 +25,27 @@ def cli(*a):
 
 
 def q(sql, args=()):
-    c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
-    c.row_factory = sqlite3.Row
-    return c.execute(sql, args).fetchall()
+    code = (
+        "import json, os, sqlite3, sys\n"
+        "request = json.load(sys.stdin)\n"
+        "conn = sqlite3.connect(os.environ.get('ZT_DB', '/app/data/zt.db'), timeout=10)\n"
+        "conn.row_factory = sqlite3.Row\n"
+        "try:\n"
+        " rows = conn.execute(request['sql'], request['args']).fetchall()\n"
+        " print(json.dumps([dict(row) for row in rows]))\n"
+        "finally:\n"
+        " conn.close()\n"
+    )
+    result = subprocess.run(
+        ["docker", "exec", "-i", "dashboard", "python", "-c", code],
+        input=json.dumps({"sql": sql, "args": args}),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if result.returncode:
+        raise RuntimeError(f"SQLite query in dashboard failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)
 
 
 def record(n, name, expected, ok, detail=""):

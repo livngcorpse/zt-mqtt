@@ -5,7 +5,7 @@ Identity of a UDP sender is taken from its SOURCE IP via the inventory (not from
 import json, os, re, socket, threading, time
 from pathlib import Path
 
-from .common import db, load_inventory, log_event, seed_devices
+from .common import db, load_inventory, log_event, log_telemetry, seed_devices
 
 MOSQ_LOG = Path(os.environ.get("MOSQ_LOG", "/mosquitto_log/mosquitto.log"))
 
@@ -69,8 +69,7 @@ def udp_server():
             if cat == "heartbeat":
                 conn.execute("UPDATE devices SET last_seen=? WHERE name=?", (time.time(), dev)); conn.commit()
             elif cat == "telemetry":
-                conn.execute("INSERT INTO telemetry(ts,device,topic,payload) VALUES(?,?,?,?)",
-                             (time.time(), dev, m.get("topic", ""), m.get("payload", ""))); conn.commit()
+                log_telemetry(conn, dev, m.get("topic", ""), m.get("payload", ""))
             else:
                 log_event(conn, "device", cat, m.get("message", ""), device=dev, severity=m.get("severity", "info"))
         except Exception as e:

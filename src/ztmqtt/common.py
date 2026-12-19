@@ -25,9 +25,10 @@ CREATE TABLE IF NOT EXISTS devices(
   status_changed_at REAL, last_seen REAL);
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, source TEXT, device TEXT,
-  category TEXT, severity TEXT, message TEXT);
+  category TEXT, severity TEXT, message TEXT, policy_mode TEXT);
 CREATE TABLE IF NOT EXISTS telemetry(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, device TEXT, topic TEXT, payload TEXT);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, device TEXT, topic TEXT, payload TEXT,
+  policy_mode TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS ev_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS tel_ts ON telemetry(ts);
@@ -40,6 +41,15 @@ def db():
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    for table in ("events", "telemetry"):
+        columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if "policy_mode" not in columns:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN policy_mode TEXT")
+            except sqlite3.OperationalError:
+                columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+                if "policy_mode" not in columns:
+                    raise
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings VALUES(?,?)", (k, v))
     conn.commit()
@@ -64,8 +74,21 @@ def set_setting(conn, key, value):
 
 
 def log_event(conn, source, category, message, device=None, severity="info", ts=None):
-    conn.execute("INSERT INTO events(ts,source,device,category,severity,message) VALUES(?,?,?,?,?,?)",
-                 (ts or time.time(), source, device, category, severity, message))
+    conn.execute(
+        "INSERT INTO events(ts,source,device,category,severity,message,policy_mode) "
+        "VALUES(?,?,?,?,?,?,COALESCE((SELECT value FROM settings WHERE key='policy_mode'),?))",
+        (time.time() if ts is None else ts, source, device, category, severity, message,
+         DEFAULT_SETTINGS["policy_mode"]),
+    )
+    conn.commit()
+
+
+def log_telemetry(conn, device, topic, payload, ts=None):
+    conn.execute(
+        "INSERT INTO telemetry(ts,device,topic,payload,policy_mode) "
+        "VALUES(?,?,?,?,COALESCE((SELECT value FROM settings WHERE key='policy_mode'),?))",
+        (time.time() if ts is None else ts, device, topic, payload, DEFAULT_SETTINGS["policy_mode"]),
+    )
     conn.commit()
 
 
